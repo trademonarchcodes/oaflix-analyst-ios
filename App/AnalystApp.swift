@@ -118,6 +118,13 @@ struct WorkspaceView:View {
             Text("Choose a device video or an authorized Studio submission.").font(.subheadline).foregroundStyle(.secondary)
             Button{importer=true}label:{Label("Choose video",systemImage:"folder").frame(maxWidth:.infinity).padding().background(accent,in:RoundedRectangle(cornerRadius:10)).foregroundStyle(.white)}.disabled(store.busy || store.workspace != nil)
             Button{studio=true}label:{Label("Select from Studio",systemImage:"tray.and.arrow.down")}.disabled(store.busy || store.workspace != nil)
+            Button {
+                guard let sample = Bundle.main.url(forResource: "oaflix-practice", withExtension: "mp4") ?? Bundle.main.url(forResource: "oaflix-practice", withExtension: "mp4", subdirectory: "Resources") else {
+                    store.error = "The bundled practice video is unavailable."
+                    return
+                }
+                store.selectLocal(sample)
+            } label: { Label("Practise with sample video", systemImage:"film") }.disabled(store.busy || store.workspace != nil)
         }
     }
     func videoPanel(_ info:VideoInfo)->some View{

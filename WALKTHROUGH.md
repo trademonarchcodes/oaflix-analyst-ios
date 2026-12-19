@@ -24,3 +24,5 @@ Draft only. The existing feature-local practice overlay is implemented separatel
 - Analyst uses an isolated bundled sample video, survives model availability and permission errors, and must never lock users before a reliable sample flow exists.
 - Studio uses a safe training draft or an authorized deliberate operation. Role-limited moderator accounts must not see administrator-only steps.
 - Native iOS Analyst currently supports manual metadata and scene detection, not automatic synopsis generation. The existing test MP4 must be packaged safely and the guide must reflect this difference.
+
+The bundled nine-second synthetic sample includes two solid-color scenes and an original spoken practice sentence. The draft provides a manual sample selection control without touching a currently selected video; mandatory automatic walkthrough gating remains outstanding.
