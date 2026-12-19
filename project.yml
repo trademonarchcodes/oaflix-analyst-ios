@@ -30,7 +30,10 @@ targets:
   AppTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [AppTests]
+    sources:
+      - path: AppTests
+      - path: TestFixtures
+        buildPhase: resources
     dependencies:
       - target: OAFLIXAnalyst
     settings:

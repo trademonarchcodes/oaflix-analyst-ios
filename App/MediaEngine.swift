@@ -68,6 +68,8 @@ enum AnalysisWorkspace {
     }
 }
 actor MediaEngine {
+    private let download: @Sendable (URL) async throws -> (URL, URLResponse)
+    init(download: @escaping @Sendable (URL) async throws -> (URL, URLResponse) = { try await URLSession.shared.download(from:$0) }) { self.download=download }
     func importLocal(_ source:URL,to workspace:URL) throws -> URL{
         let accessed=source.startAccessingSecurityScopedResource()
         defer{if accessed{source.stopAccessingSecurityScopedResource()}}
@@ -79,7 +81,7 @@ actor MediaEngine {
         return dest
     }
     func importRemote(_ remote:URL,to workspace:URL) async throws -> URL{
-        let (file,response)=try await URLSession.shared.download(from:remote)
+        let (file,response)=try await download(remote)
         defer{try? FileManager.default.removeItem(at:file)}
         try Task.checkCancellation()
         guard let status=(response as? HTTPURLResponse)?.statusCode,(200..<300).contains(status) else{throw CompanionError.transfer("Private video download failed.")}
