@@ -74,8 +74,10 @@ struct WorkspaceView:View {
         ScrollView{
             VStack(alignment:.leading,spacing:16){
                 Text("Analysis workspace").font(.largeTitle.bold())
-                if let info=store.info { videoPanel(info) }
-                else { sourcePanel }
+                GuidedFeature(id: "video-source", title: "Select your source video", detail: "Choose a local video or an authorized Studio submission. An imported temporary copy leaves the original untouched.", instruction: "Use the highlighted source area and choose a video. Practice completes when a source is loaded.", token: store.info == nil ? nil : store.input?.absoluteString) {
+                    if let info=store.info { videoPanel(info) }
+                    else { sourcePanel }
+                }
                 Panel {
                     Label(store.stage,systemImage:store.busy ? "waveform.path.ecg":"checkmark.circle").font(.headline)
                     if store.busy{ProgressView(value:store.progress).tint(accent);Text("\(Int(store.progress*100))%").font(.caption).foregroundStyle(accent);Button("Cancel",role:.destructive){store.cancel()}}
@@ -84,7 +86,9 @@ struct WorkspaceView:View {
                     Panel {
                         Text("Processing options").font(.headline)
                         Toggle("Shorts / portrait video",isOn:$store.shorts).disabled(store.busy)
-                        Toggle("Generate local subtitle draft",isOn:$speech).disabled(store.busy)
+                        GuidedFeature(id: "subtitle-option", title: "Speech recognition", detail: "Enable a local subtitle draft if your device supports it. Speech stays on-device; review the cues before using them.", instruction: "Change the highlighted switch if you want to include or exclude speech processing.", token: String(speech)) {
+                            Toggle("Generate local subtitle draft",isOn:$speech).disabled(store.busy)
+                        }
                         if speech{
                             TextField("Speech language (e.g. en-US)",text:$store.speechLanguage).textInputAutocapitalization(.never).autocorrectionDisabled()
                             Text("Uses only Apple's available on-device speech engine. No cloud fallback.").font(.caption).foregroundStyle(.secondary)
@@ -177,6 +181,17 @@ struct AnalystSettings:View{
                 Text("Unexported workspace files are temporary and are cleared when a new session is started. Save accepted exports to Files.")
                 if store.busy{Button("Cancel current job",role:.destructive){store.cancel()}}
                 else if store.workspace != nil{Button("Clear workspace",role:.destructive){store.clear()}}
+            }
+            Section("Help Centre") {
+                NavigationLink {
+                    FeatureHelpCentre(topics: [
+                        ("Import a video", "Open Analysis and choose a local file or an authorized Studio submission. Help beside the source area highlights it until a video loads."),
+                        ("Processing", "Review resolution, audio and orientation. Choose processing options and run analysis on-device."),
+                        ("Local subtitles", "Enable local speech recognition if available and review every cue before export."),
+                        ("Results", "Inspect scene candidates, edit metadata and captions, and export the files you explicitly choose."),
+                        ("Privacy", "Your original is not modified. Results are never automatically published.")
+                    ])
+                } label: { Label("Browse feature guides", systemImage: "questionmark.circle") }
             }
             Section("Version"){LabeledContent("Build",value:"1");Link("Studio website",destination:URL(string:"https://oaflixstudio.pages.dev")!)}
             Button("Sign out",role:.destructive){confirming=true}.disabled(store.busy)
