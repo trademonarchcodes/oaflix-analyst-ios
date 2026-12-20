@@ -126,7 +126,9 @@ struct WorkspaceView:View {
                     Panel {
                         Label(store.stage,systemImage:"waveform.path.ecg").font(.headline)
                         ProgressView(value:store.progress)
-                        if !store.busy && !store.sampleAnalyzed {
+                        if store.busy {
+                            Button("Cancel analysis",role:.destructive){store.cancel()}
+                        } else if !store.sampleAnalyzed {
                             Button("Retry sample analysis") { store.analyze(includeSpeech:false) }
                         }
                     }.id("analyst.progress").analystSpotlight("analyst.progress",title:"Monitor analysis",instruction:"Wait for the scan to succeed. If it fails, retry the sample analysis.")
