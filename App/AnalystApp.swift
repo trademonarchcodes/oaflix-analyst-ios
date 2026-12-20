@@ -44,6 +44,7 @@ struct AnalystTabs:View{
         }.environmentObject(guide).task{store.recover();routeGuide()}
             .onReceive(guide.$progress.map { $0.current?.id }.removeDuplicates()) { _ in DispatchQueue.main.async { routeGuide() } }
             .onChange(of:store.sampleAnalyzed) { ready in if ready && ["analyst.shorts-scenes","analyst.subtitles-export"].contains(guide.current?.id ?? "") { routeGuide() } }
+            .onChange(of:selected) { _ in if store.sampleSelected && guide.current != nil {routeGuide()} }
             .alert("OAFLIX Analyst",isPresented:Binding(get:{store.error != nil},set:{if !$0{store.error=nil}})){
             Button("OK"){store.error=nil}
         }message:{Text(store.error ?? "")}

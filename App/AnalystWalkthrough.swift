@@ -14,17 +14,18 @@ enum AnalystWalkthrough {
 }
 private struct AnalystHighlight: ViewModifier {
     @EnvironmentObject var guide: WalkthroughCoordinator
+    @State private var appeared=false
     let step: String
     let visible: Bool
     let title: String
     let instruction: String
     func body(content: Content) -> some View {
         content.background {
-            SpotlightAnchor(active: visible && guide.current?.id == step,
+            SpotlightAnchor(active: appeared && visible && guide.current?.id == step,
                             completed: guide.complete,
                             title: "\(guide.number) of \(guide.total) · \(title)",
                             instruction: instruction, mandatory: true, close: { guide.advance() })
-        }
+        }.onAppear{appeared=true}.onDisappear{appeared=false}
     }
 }
 extension View {
