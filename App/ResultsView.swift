@@ -2,21 +2,27 @@ import SwiftUI
 
 struct ResultsView:View{
     @ObservedObject var store:AnalystStore
+    @EnvironmentObject private var guide:WalkthroughCoordinator
     @State private var clipStart=0.0
     @State private var clipEnd=0.0
     @State private var preview:PreviewItem?
+    @State private var practiceSubtitle=""
     var body:some View{
+        ScrollViewReader { proxy in
         ScrollView{
             VStack(alignment:.leading,spacing:16){
                 Text("Review results").font(.largeTitle.bold())
                 if let result=store.result {
-                    overview(result)
+                    overview(result).id("analyst.review")
+                        .analystSpotlight("analyst.review",when:guide.complete,title:"Review results",instruction:"The sample result is available for review.")
                     metadata
-                    scenePanel(result)
-                    captionPanel(result)
+                    scenePanel(result).id("analyst.shorts-scenes")
+                    captionPanel(result).id("analyst.subtitles-export")
                     exportsPanel
                 }else{Panel{Image(systemName:"doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(accent);Text("No results yet").font(.title2.bold());Text("Select and analyze a video first.").foregroundStyle(.secondary)}}
             }.padding()
+        }.onAppear { if let id=guide.current?.id { proxy.scrollTo(id,anchor:.center) } }
+            .onChange(of:guide.current?.id) { id in if let id { withAnimation { proxy.scrollTo(id,anchor:.center) } } }
         }.background(canvas).navigationTitle("Results").navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(item:$preview){URLPreview(url:$0.url)}
     }
@@ -52,6 +58,7 @@ struct ResultsView:View{
             ForEach(result.scenes){scene in
                 Button{
                     clipStart=scene.start;clipEnd=scene.end
+                    if store.sampleSelected { guide.record("scenes-opened",step:"analyst.shorts-scenes") }
                 }label:{
                     HStack{Image(systemName:"scissors").foregroundStyle(accent);VStack(alignment:.leading){Text("\(SubtitleWriter.time(scene.start,separator:".")) – \(SubtitleWriter.time(scene.end,separator:"."))").font(.subheadline.bold());Text("Visual change score: \(Int(scene.change*100)) / 100").font(.caption).foregroundStyle(.secondary)};Spacer();Image(systemName:"chevron.right")}
                 }.buttonStyle(.plain).disabled(store.busy)
@@ -60,13 +67,14 @@ struct ResultsView:View{
             Text("Manual trim").font(.subheadline.bold())
             let maxValue=max(0.1,result.media.duration)
             Text("Start: \(SubtitleWriter.time(clipStart,separator:"."))").font(.caption.monospacedDigit())
-            Slider(value:$clipStart,in:0...maxValue).disabled(store.busy)
+            Slider(value:$clipStart,in:0...maxValue,onEditingChanged:{ editing in if !editing && store.sampleSelected { guide.record("scenes-opened",step:"analyst.shorts-scenes") } }).disabled(store.busy)
             Text("End: \(SubtitleWriter.time(clipEnd,separator:"."))").font(.caption.monospacedDigit())
-            Slider(value:$clipEnd,in:0...maxValue).disabled(store.busy)
+            Slider(value:$clipEnd,in:0...maxValue,onEditingChanged:{ editing in if !editing && store.sampleSelected { guide.record("scenes-opened",step:"analyst.shorts-scenes") } }).disabled(store.busy)
             Button{if let source=store.input{preview=PreviewItem(url:source)}}label:{Label("Review source video",systemImage:"play.circle")}.disabled(store.busy)
             Button{store.createClip(start:clipStart,end:clipEnd)}label:{Label("Export selected interval as MP4",systemImage:"square.and.arrow.up")}.disabled(store.busy || clipEnd<=clipStart || clipEnd>result.media.duration)
             Text("Exports are separate files. This does not crop portrait Shorts or publish any content.").font(.caption).foregroundStyle(.secondary)
-        }.onAppear{
+        }.analystSpotlight("analyst.shorts-scenes",when:store.sampleSelected,title:"Scenes and short clips",instruction:"Select a scene or adjust an interval, then export the MP4. Continue unlocks after the local clip is ready.")
+        .onAppear{
             clipStart=0;clipEnd=min(30,result.media.duration)
         }
     }
@@ -74,11 +82,26 @@ struct ResultsView:View{
         Panel{
             Label("Subtitle draft",systemImage:"captions.bubble").font(.headline)
             if result.cues.isEmpty{Text("No recognized cues yet. Enable local speech recognition during analysis, or add a manual subtitle.").font(.caption).foregroundStyle(.secondary)}
-            NavigationLink{CueEditor(store:store)}label:{Label("Edit subtitle cues (\(result.cues.count))",systemImage:"square.and.pencil")}
+            if guide.current?.id == "analyst.subtitles-export" && store.sampleSelected {
+                TextField("Practice subtitle text", text:$practiceSubtitle)
+                    .textFieldStyle(.roundedBorder)
+                Button("Add subtitle cue") {
+                    guard var updated=store.result, !practiceSubtitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, updated.media.duration>0 else { return }
+                    updated.cues.append(SubtitleCue(start:0,end:min(2,updated.media.duration),text:practiceSubtitle))
+                    updated.cues.sort{$0.start<$1.start}
+                    store.result=updated
+                    practiceSubtitle=""
+                    guide.record("subtitle-edited",step:"analyst.subtitles-export")
+                }.disabled(store.busy || practiceSubtitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                Button("Generate JSON, SRT and VTT exports") { store.exportResults() }
+                    .disabled(store.busy || !guide.progress.hasEvidence("subtitle-edited"))
+            } else {
+                NavigationLink{CueEditor(store:store)}label:{Label("Edit subtitle cues (\(result.cues.count))",systemImage:"square.and.pencil")}
+            }
             ForEach(Array(result.cues.prefix(3).enumerated()),id:\.offset){_,cue in
                 VStack(alignment:.leading,spacing:3){Text(SubtitleWriter.time(cue.start,separator:".")).font(.caption.monospacedDigit()).foregroundStyle(accent);Text(cue.text).font(.subheadline)}
             }
-        }
+        }.analystSpotlight("analyst.subtitles-export", when:store.sampleSelected,title:"Subtitles and export",instruction:"Enter a subtitle, add the cue and generate the local review, SRT and VTT files.")
     }
     var exportsPanel:some View{
         Panel{
