@@ -19,10 +19,14 @@ import UniformTypeIdentifiers
 struct AnalystTabs:View{
     @ObservedObject var account:AccountStore
     @StateObject private var store:AnalystStore
+    private let setupAccount: String
+    private let setupRole: String
     private var guide:WalkthroughCoordinator {store.guide}
     @State private var selected=0
     init(account:AccountStore,identity:Identity){
         self.account=account
+        setupAccount=identity.account.id
+        setupRole="analyst."+identity.role.rawValue
         let workspace=AnalystStore(api:account.api,identity:identity)
         _store=StateObject(wrappedValue:workspace)
     }
@@ -32,6 +36,7 @@ struct AnalystTabs:View{
         if step=="analyst.progress" && store.sampleAnalyzed { guide.record("analysis-completed", step:step) }
     }
     var body:some View{
+        FirstRunGate(account: setupAccount, role: setupRole, guide: guide, onFinish: {selected=0}) {
         TabView(selection:$selected){
             NavigationStack{AnalystHome(store:store,selected:$selected)}.tabItem{Label("Home",systemImage:"house.fill")}.tag(0)
             NavigationStack{WorkspaceView(store:store,selected:$selected)}.tabItem{Label("Analysis",systemImage:"waveform.path.ecg")}.tag(1)
@@ -45,6 +50,7 @@ struct AnalystTabs:View{
             .alert("OAFLIX Analyst",isPresented:Binding(get:{store.error != nil},set:{if !$0{store.error=nil}})){
             Button("OK"){store.error=nil}
         }message:{Text(store.error ?? "")}
+        }
     }
 }
 struct AnalystHome:View{
