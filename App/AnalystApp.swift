@@ -28,10 +28,7 @@ struct AnalystTabs:View{
     }
     private func routeGuide() {
         guard let step=guide.current?.id else {return}
-        if step=="analyst.dashboard" { selected=guide.complete ? 1 : 0 }
-        else if ["analyst.shorts-scenes", "analyst.subtitles-export"].contains(step) && store.sampleAnalyzed { selected=2 }
-        else if step=="analyst.review" && guide.complete { selected=2 }
-        else { selected=1 }
+        if let page=AnalystWalkthrough.destination(step: step, completed:guide.complete, sampleAnalyzed:store.sampleAnalyzed) { selected=page }
         if step=="analyst.progress" && store.sampleAnalyzed { guide.record("analysis-completed", step:step) }
     }
     var body:some View{
@@ -42,8 +39,8 @@ struct AnalystTabs:View{
             NavigationStack{ModelsView(store:store)}.tabItem{Label("Models",systemImage:"cpu")}.tag(3)
             NavigationStack{AnalystSettings(store:store,account:account)}.tabItem{Label("Settings",systemImage:"gearshape")}.tag(4)
         }.environmentObject(guide).task{store.recover();routeGuide()}
-            .onReceive(guide.$progress.map { $0.current?.id }.removeDuplicates()) { _ in DispatchQueue.main.async { routeGuide() } }
-            .onChange(of:store.sampleAnalyzed) { ready in if ready && ["analyst.shorts-scenes","analyst.subtitles-export"].contains(guide.current?.id ?? "") { routeGuide() } }
+            .onReceive(guide.$progress) { _ in DispatchQueue.main.async { routeGuide() } }
+            .onChange(of:store.sampleAnalyzed) { _ in routeGuide() }
             .onChange(of:selected) { _ in if store.sampleSelected && guide.current != nil {routeGuide()} }
             .alert("OAFLIX Analyst",isPresented:Binding(get:{store.error != nil},set:{if !$0{store.error=nil}})){
             Button("OK"){store.error=nil}
@@ -97,7 +94,7 @@ struct WorkspaceView:View {
             VStack(alignment:.leading,spacing:16){
                 Text("Analysis workspace").font(.largeTitle.bold())
                     .id("analyst.dashboard").analystSpotlight("analyst.dashboard", when: guide.complete, title:"Analysis workspace",instruction:"The workspace is open.")
-                if let step=guide.current?.id, step != "analyst.dashboard", step != "analyst.sample", !store.sampleSelected {
+                if let step=guide.current?.id, step != "analyst.dashboard", !store.sampleSelected && (step != "analyst.sample" || store.workspace != nil) {
                     Panel {
                         Text("Resume practice").font(.headline)
                         Text("The temporary sample workspace is not available. Reload the sample to resume your saved walkthrough.")
@@ -114,7 +111,7 @@ struct WorkspaceView:View {
                             .id("analyst.sample").analystSpotlight("analyst.sample", when: store.sampleSelected && guide.complete,title:"Practice video",instruction:"The built-in sample has loaded.")
                         if guide.current?.id == "analyst.prepare" && store.sampleSelected {
                             Button("I have reviewed the video details") {
-                                guide.record("validation-reviewed", step:"analyst.prepare")
+                                store.confirmPracticeDetails()
                             }.buttonStyle(.borderedProminent)
                                 .id("analyst.prepare").analystSpotlight("analyst.prepare",title:"Validate the sample",instruction:"Review the resolution, duration, audio and orientation above, then confirm.")
                         }
@@ -147,9 +144,10 @@ struct WorkspaceView:View {
                         }
                         Button {store.analyze(includeSpeech:store.sampleSelected && guide.current != nil ? false : speech)}label:{Label("Analyze video",systemImage:"waveform.badge.magnifyingglass").fontWeight(.bold).frame(maxWidth:.infinity).padding().background(accent,in:RoundedRectangle(cornerRadius:10)).foregroundStyle(.white)}.disabled(store.busy)
                             .id("analyst.analyze").analystSpotlight("analyst.analyze",when:store.sampleSelected,title:"Run analysis",instruction:"Start the highlighted on-device scene scan.")
-                        if store.result != nil{Button("Review results"){selected=2;guide.record("review-opened",step:"analyst.review")}.id("analyst.review").analystSpotlight("analyst.review",when:store.sampleAnalyzed && !guide.complete,title:"Review results",instruction:"Open the generated analysis results.")}
+                        if store.result != nil{Button("Review results"){store.reviewPracticeResults();selected=2}.id("analyst.review").analystSpotlight("analyst.review",when:store.sampleAnalyzed && !guide.complete,title:"Review results",instruction:"Open the generated analysis results.")}
                         if store.sampleSelected && !store.sampleAnalyzed && ["analyst.review","analyst.shorts-scenes","analyst.subtitles-export"].contains(guide.current?.id ?? "") {
                             Button("Restore sample analysis"){store.analyze(includeSpeech:false)}.disabled(store.busy)
+                            if store.busy {ProgressView(value:store.progress)}
                         }
                     }
                 }

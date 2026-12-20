@@ -1,6 +1,18 @@
 import SwiftUI
 
 enum AnalystWalkthrough {
+    /// The current stable step is authoritative; a temporary sample can be
+    /// reconstructed without crediting completed actions twice or skipping ahead.
+    static func destination(step: String?, completed: Bool, sampleAnalyzed: Bool) -> Int? {
+        switch step {
+        case nil: return nil
+        case "analyst.dashboard": return completed ? 1 : 0
+        case "analyst.review": return completed && sampleAnalyzed ? 2 : 1
+        case "analyst.shorts-scenes", "analyst.subtitles-export": return sampleAnalyzed ? 2 : 1
+        default: return 1
+        }
+    }
+
     static let steps = [
         WalkthroughStep("analyst.dashboard", "workspace-opened"),
         WalkthroughStep("analyst.sample", "sample-ready"),

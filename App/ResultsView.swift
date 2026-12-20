@@ -7,6 +7,16 @@ struct ResultsView:View{
     @State private var clipEnd=0.0
     @State private var preview:PreviewItem?
     @State private var practiceSubtitle=""
+    @FocusState private var practiceCaptionFocused:Bool
+    private var sceneTarget:String { guide.progress.hasEvidence("scenes-opened") ? "practice.clip-export" : "practice.scene-select" }
+    private var captionTarget:String { guide.progress.hasEvidence("subtitle-edited") ? "practice.caption-export" : "practice.caption-edit" }
+    private var activeTarget:String? {
+        switch guide.current?.id {
+        case "analyst.shorts-scenes": return sceneTarget
+        case "analyst.subtitles-export": return captionTarget
+        default: return guide.current?.id
+        }
+    }
     var body:some View{
         ScrollViewReader { proxy in
         ScrollView{
@@ -21,8 +31,8 @@ struct ResultsView:View{
                     exportsPanel
                 }else{Panel{Image(systemName:"doc.text.magnifyingglass").font(.largeTitle).foregroundStyle(accent);Text("No results yet").font(.title2.bold());Text("Select and analyze a video first.").foregroundStyle(.secondary)}}
             }.padding()
-        }.onAppear { if let id=guide.current?.id { proxy.scrollTo(id,anchor:.center) } }
-            .onChange(of:guide.current?.id) { id in if let id { withAnimation { proxy.scrollTo(id,anchor:.center) } } }
+        }.onAppear { if let id=activeTarget { proxy.scrollTo(id,anchor:.center) } }
+            .onChange(of:activeTarget) { id in if let id { withAnimation { proxy.scrollTo(id,anchor:.center) } } }
         }.background(canvas).navigationTitle("Results").navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(item:$preview){URLPreview(url:$0.url)}
     }
@@ -55,10 +65,27 @@ struct ResultsView:View{
         Panel{
             Label("Scene / Shorts candidates",systemImage:"scissors").font(.headline)
             if result.scenes.isEmpty{Text("No large sampled frame changes were detected. You can still choose a manual clip.").font(.caption).foregroundStyle(.secondary)}
+            if guide.current?.id=="analyst.shorts-scenes" && store.sampleAnalyzed {
+                // Both operations use real detected scene intervals and the real native exporter.
+                Button(result.scenes.isEmpty ? "Select manual practice interval" : "Select first detected scene") {
+                    if let scene=result.scenes.first, scene.end>scene.start {
+                        clipStart=scene.start;clipEnd=min(scene.end,result.media.duration)
+                    } else {clipStart=0;clipEnd=min(5,result.media.duration)}
+                    if clipEnd<=clipStart {clipStart=0;clipEnd=min(5,result.media.duration)}
+                    store.acknowledgePracticeScene(start:clipStart,end:clipEnd)
+                }.disabled(store.busy)
+                    .id("practice.scene-select")
+                    .analystSpotlight("analyst.shorts-scenes",when:!guide.progress.hasEvidence("scenes-opened"),title:"Scene selection",instruction:"Select a real detected scene (or the manual interval if no changes were detected).")
+                Button("Export practice interval as MP4") {store.createClip(start:clipStart,end:clipEnd)}
+                    .disabled(store.busy || clipEnd<=clipStart || clipEnd>result.media.duration)
+                    .id("practice.clip-export")
+                    .analystSpotlight("analyst.shorts-scenes",when:guide.progress.hasEvidence("scenes-opened"),title:"Export clip",instruction:"Export the selected interval using the local video engine. Continue unlocks after a successful export.")
+                if store.busy {ProgressView()}
+            }
             ForEach(result.scenes){scene in
                 Button{
                     clipStart=scene.start;clipEnd=scene.end
-                    if store.sampleSelected { guide.record("scenes-opened",step:"analyst.shorts-scenes") }
+                    store.acknowledgePracticeScene(start:clipStart,end:clipEnd)
                 }label:{
                     HStack{Image(systemName:"scissors").foregroundStyle(accent);VStack(alignment:.leading){Text("\(SubtitleWriter.time(scene.start,separator:".")) – \(SubtitleWriter.time(scene.end,separator:"."))").font(.subheadline.bold());Text("Visual change score: \(Int(scene.change*100)) / 100").font(.caption).foregroundStyle(.secondary)};Spacer();Image(systemName:"chevron.right")}
                 }.buttonStyle(.plain).disabled(store.busy)
@@ -67,14 +94,13 @@ struct ResultsView:View{
             Text("Manual trim").font(.subheadline.bold())
             let maxValue=max(0.1,result.media.duration)
             Text("Start: \(SubtitleWriter.time(clipStart,separator:"."))").font(.caption.monospacedDigit())
-            Slider(value:$clipStart,in:0...maxValue,onEditingChanged:{ editing in if !editing && store.sampleSelected { guide.record("scenes-opened",step:"analyst.shorts-scenes") } }).disabled(store.busy)
+            Slider(value:$clipStart,in:0...maxValue,onEditingChanged:{ editing in if !editing { store.acknowledgePracticeScene(start:clipStart,end:clipEnd) } }).disabled(store.busy)
             Text("End: \(SubtitleWriter.time(clipEnd,separator:"."))").font(.caption.monospacedDigit())
-            Slider(value:$clipEnd,in:0...maxValue,onEditingChanged:{ editing in if !editing && store.sampleSelected { guide.record("scenes-opened",step:"analyst.shorts-scenes") } }).disabled(store.busy)
+            Slider(value:$clipEnd,in:0...maxValue,onEditingChanged:{ editing in if !editing { store.acknowledgePracticeScene(start:clipStart,end:clipEnd) } }).disabled(store.busy)
             Button{if let source=store.input{preview=PreviewItem(url:source)}}label:{Label("Review source video",systemImage:"play.circle")}.disabled(store.busy)
             Button{store.createClip(start:clipStart,end:clipEnd)}label:{Label("Export selected interval as MP4",systemImage:"square.and.arrow.up")}.disabled(store.busy || clipEnd<=clipStart || clipEnd>result.media.duration)
             Text("Exports are separate files. This does not crop portrait Shorts or publish any content.").font(.caption).foregroundStyle(.secondary)
-        }.analystSpotlight("analyst.shorts-scenes",when:store.sampleSelected,title:"Scenes and short clips",instruction:"Select a scene or adjust an interval, then export the MP4. Continue unlocks after the local clip is ready.")
-        .onAppear{
+        }.onAppear{
             clipStart=0;clipEnd=min(30,result.media.duration)
         }
     }
@@ -83,25 +109,25 @@ struct ResultsView:View{
             Label("Subtitle draft",systemImage:"captions.bubble").font(.headline)
             if result.cues.isEmpty{Text("No recognized cues yet. Enable local speech recognition during analysis, or add a manual subtitle.").font(.caption).foregroundStyle(.secondary)}
             if guide.current?.id == "analyst.subtitles-export" && store.sampleSelected {
-                TextField("Practice subtitle text", text:$practiceSubtitle)
-                    .textFieldStyle(.roundedBorder)
-                Button("Add subtitle cue") {
-                    guard var updated=store.result, !practiceSubtitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, updated.media.duration>0 else { return }
-                    updated.cues.append(SubtitleCue(start:0,end:min(2,updated.media.duration),text:practiceSubtitle))
-                    updated.cues.sort{$0.start<$1.start}
-                    store.result=updated
-                    practiceSubtitle=""
-                    guide.record("subtitle-edited",step:"analyst.subtitles-export")
-                }.disabled(store.busy || practiceSubtitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                VStack(alignment:.leading,spacing:10) {
+                    TextField("Practice subtitle text", text:$practiceSubtitle)
+                        .textFieldStyle(.roundedBorder).focused($practiceCaptionFocused)
+                    Button("Add subtitle cue") {
+                        if store.addPracticeCue(practiceSubtitle) { practiceCaptionFocused=false;practiceSubtitle="" }
+                    }.disabled(store.busy || practiceSubtitle.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }.id("practice.caption-edit")
+                    .analystSpotlight("analyst.subtitles-export",when:!guide.progress.hasEvidence("subtitle-edited"),title:"Edit subtitles",instruction:"Type your own caption and add a real subtitle cue.")
                 Button("Generate JSON, SRT and VTT exports") { store.exportResults() }
                     .disabled(store.busy || !guide.progress.hasEvidence("subtitle-edited"))
+                    .id("practice.caption-export")
+                    .analystSpotlight("analyst.subtitles-export",when:guide.progress.hasEvidence("subtitle-edited"),title:"Export subtitles",instruction:"Create the review file and subtitle exports. Continue unlocks after successful writes.")
             } else {
                 NavigationLink{CueEditor(store:store)}label:{Label("Edit subtitle cues (\(result.cues.count))",systemImage:"square.and.pencil")}
             }
             ForEach(Array(result.cues.prefix(3).enumerated()),id:\.offset){_,cue in
                 VStack(alignment:.leading,spacing:3){Text(SubtitleWriter.time(cue.start,separator:".")).font(.caption.monospacedDigit()).foregroundStyle(accent);Text(cue.text).font(.subheadline)}
             }
-        }.analystSpotlight("analyst.subtitles-export", when:store.sampleSelected,title:"Subtitles and export",instruction:"Enter a subtitle, add the cue and generate the local review, SRT and VTT files.")
+        }
     }
     var exportsPanel:some View{
         Panel{

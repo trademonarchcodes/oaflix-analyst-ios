@@ -32,9 +32,9 @@ extension Backend {
     @Published var shorts=false
     @Published var speechLanguage="en-US"
     private var operation:Task<Void,Never>?
-    init(api:Backend,identity:Identity){
+    init(api:Backend,identity:Identity,walkthroughDefaults:UserDefaults = .standard){
         self.api=api;self.identity=identity
-        guide=WalkthroughCoordinator(account: identity.account.id, role: "analyst." + identity.role.rawValue, steps: AnalystWalkthrough.steps, skippable: false)
+        guide=WalkthroughCoordinator(account: identity.account.id, role: "analyst." + identity.role.rawValue, steps: AnalystWalkthrough.steps, skippable: false, defaults:walkthroughDefaults)
     }
     func selectPracticeSample() {
         guard !busy, workspace == nil else { return }
@@ -43,6 +43,29 @@ extension Backend {
             return
         }
         selectLocal(url, practice: true)
+    }
+    /// These are called by the real workspace controls (and the integration test).
+    func confirmPracticeDetails() {
+        guard sampleSelected, info != nil, !busy else {return}
+        guide.record("validation-reviewed", step:"analyst.prepare")
+    }
+    func reviewPracticeResults() {
+        guard sampleSelected, sampleAnalyzed, result != nil else {return}
+        guide.record("review-opened",step:"analyst.review")
+    }
+    func acknowledgePracticeScene(start:Double,end:Double) {
+        guard sampleSelected, sampleAnalyzed, let info, start >= 0, end > start, end <= info.duration else {return}
+        guide.record("scenes-opened",step:"analyst.shorts-scenes")
+    }
+    @discardableResult func addPracticeCue(_ text:String)->Bool {
+        let caption=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !busy, sampleSelected, sampleAnalyzed, !caption.isEmpty, var updated=result,
+              updated.media.duration > 0, guide.current?.id=="analyst.subtitles-export" else {return false}
+        updated.cues.append(SubtitleCue(start:0,end:min(2,updated.media.duration),text:caption))
+        updated.cues.sort{$0.start<$1.start}
+        result=updated
+        guide.record("subtitle-edited",step:"analyst.subtitles-export")
+        return true
     }
     func recover(){
         do{try AnalysisWorkspace.recover()}catch{self.error=error.localizedDescription;stage="Cleanup required"}
