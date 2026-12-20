@@ -39,4 +39,23 @@ final class PlayableMediaTests:XCTestCase{
         })
         do{_=try await engine.importRemote(URL(string:"https://example.invalid/review.mp4")!,to:workspace);XCTFail("HTTP failure must not be treated as a playable download.")}catch{}
     }
+    func testBundledPracticeVideoActuallyInspectsScansAndExports() async throws {
+        let app=Bundle(for:AnalystStore.self)
+        let sample=try XCTUnwrap(Bundle.main.url(forResource:"oaflix-practice",withExtension:"mp4") ?? app.url(forResource:"oaflix-practice",withExtension:"mp4") ?? app.url(forResource:"oaflix-practice",withExtension:"mp4",subdirectory:"Resources"))
+        let workspace=try AnalysisWorkspace.create()
+        defer {try? AnalysisWorkspace.clean(workspace)}
+        let engine=MediaEngine()
+        let copied=try await engine.importLocal(sample,to:workspace)
+        let info=try await engine.inspect(copied,name:"OAFLIX practice")
+        XCTAssertGreaterThan(info.duration,3)
+        XCTAssertTrue(info.landscape)
+        XCTAssertTrue(info.hasAudio)
+        _=try await engine.sceneScan(copied,info:info,report:{_ in})
+        let rendered=try await engine.exportClip(copied,workspace:workspace,start:0,end:2,duration:info.duration)
+        let output=try await engine.inspect(rendered,name:"Practice clip")
+        XCTAssertEqual(output.duration,2,accuracy:0.5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath:sample.path))
+        let srt=SubtitleWriter.export([SubtitleCue(start:0,end:2,text:"Practice subtitle")],vtt:false)
+        XCTAssertTrue(srt.contains("Practice subtitle"))
+    }
 }

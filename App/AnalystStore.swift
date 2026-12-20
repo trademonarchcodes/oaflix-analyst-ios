@@ -16,6 +16,9 @@ extension Backend {
     let api:Backend
     let identity:Identity
     let engine=MediaEngine()
+    let guide: WalkthroughCoordinator
+    @Published private(set) var sampleSelected = false
+    @Published private(set) var sampleAnalyzed = false
     @Published var sources:[AnalystSubmission]=[]
     @Published var workspace:URL?
     @Published var input:URL?
@@ -29,16 +32,50 @@ extension Backend {
     @Published var shorts=false
     @Published var speechLanguage="en-US"
     private var operation:Task<Void,Never>?
-    init(api:Backend,identity:Identity){self.api=api;self.identity=identity}
+    init(api:Backend,identity:Identity,walkthroughDefaults:UserDefaults = .standard){
+        self.api=api;self.identity=identity
+        guide=WalkthroughCoordinator(account: identity.account.id, role: "analyst." + identity.role.rawValue, steps: AnalystWalkthrough.steps, skippable: false, defaults:walkthroughDefaults)
+    }
+    func selectPracticeSample() {
+        guard !busy, workspace == nil else { return }
+        guard let url = Bundle.main.url(forResource: "oaflix-practice", withExtension: "mp4") ?? Bundle.main.url(forResource: "oaflix-practice", withExtension: "mp4", subdirectory: "Resources") else {
+            error = "The bundled practice video is unavailable. Please install the latest app update."
+            return
+        }
+        selectLocal(url, practice: true)
+    }
+    /// These are called by the real workspace controls (and the integration test).
+    func confirmPracticeDetails() {
+        guard sampleSelected, info != nil, !busy else {return}
+        guide.record("validation-reviewed", step:"analyst.prepare")
+    }
+    func reviewPracticeResults() {
+        guard sampleSelected, sampleAnalyzed, result != nil else {return}
+        guide.record("review-opened",step:"analyst.review")
+    }
+    func acknowledgePracticeScene(start:Double,end:Double) {
+        guard sampleSelected, sampleAnalyzed, let info, start >= 0, end > start, end <= info.duration else {return}
+        guide.record("scenes-opened",step:"analyst.shorts-scenes")
+    }
+    @discardableResult func addPracticeCue(_ text:String)->Bool {
+        let caption=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !busy, sampleSelected, sampleAnalyzed, !caption.isEmpty, var updated=result,
+              updated.media.duration > 0, guide.current?.id=="analyst.subtitles-export" else {return false}
+        updated.cues.append(SubtitleCue(start:0,end:min(2,updated.media.duration),text:caption))
+        updated.cues.sort{$0.start<$1.start}
+        result=updated
+        guide.record("subtitle-edited",step:"analyst.subtitles-export")
+        return true
+    }
     func recover(){
         do{try AnalysisWorkspace.recover()}catch{self.error=error.localizedDescription;stage="Cleanup required"}
     }
     func loadSources() async{
         do{sources=try await api.analystSources(identity)}catch{self.error=error.localizedDescription}
     }
-    func selectLocal(_ url:URL){
+    func selectLocal(_ url:URL, practice:Bool = false){
         let filename=url.lastPathComponent
-        beginImport(name:filename){engine,folder in try await engine.importLocal(url,to:folder)}
+        beginImport(name:filename, practice:practice){engine,folder in try await engine.importLocal(url,to:folder)}
     }
     func selectRemote(_ row:AnalystSubmission){
         guard let path=row.video_path else{return}
@@ -48,7 +85,7 @@ extension Backend {
             return try await engine.importRemote(remote,to:folder)
         }
     }
-    private func beginImport(name:String,transfer:@escaping @Sendable(MediaEngine,URL)async throws->URL){
+    private func beginImport(name:String,practice:Bool = false,transfer:@escaping @Sendable(MediaEngine,URL)async throws->URL){
         guard !busy,workspace==nil else{error="Clear the current workspace before selecting another video.";return}
         do{
             try AnalysisWorkspace.recover()
@@ -62,6 +99,8 @@ extension Backend {
                     let inspected=try await engine.inspect(file,name:name)
                     try Task.checkCancellation()
                     input=file;info=inspected;shorts = !inspected.landscape
+                    sampleSelected=practice;sampleAnalyzed=false
+                    if practice { guide.record("sample-ready", step: "analyst.sample") }
                     stage="Ready to analyze";progress=1
                 }catch{
                     let cancellation=Task.isCancelled
@@ -76,6 +115,7 @@ extension Backend {
         guard !busy,let input,let info,let workspace else{return}
         guard shorts || info.landscape else{error="Portrait video must be marked as Shorts.";return}
         busy=true;stage="Scanning scene changes";progress=0;error=nil
+        if sampleSelected { guide.record("analysis-started", step: "analyst.analyze") }
         let language=speechLanguage
         operation=Task{
             defer{busy=false;operation=nil}
@@ -96,6 +136,7 @@ extension Backend {
                     catch{self.error="Scene scan saved. Subtitles unavailable: "+error.localizedDescription;stage="Review results"}
                 }else{stage="Review results"}
                 progress=1
+                if sampleSelected { sampleAnalyzed=true; guide.record("analysis-completed", step: "analyst.progress") }
             }catch{
                 stage=Task.isCancelled ? "Cancelled":"Analysis interrupted"
                 if !Task.isCancelled{self.error=error.localizedDescription}
@@ -105,7 +146,7 @@ extension Backend {
     func cancel(){operation?.cancel();stage="Cancelling…"}
     func clear() {
         guard !busy,let workspace else{return}
-        do{try AnalysisWorkspace.clean(workspace);self.workspace=nil;input=nil;info=nil;result=nil;exports=[];stage="Ready";progress=0;error=nil}
+        do{try AnalysisWorkspace.clean(workspace);self.workspace=nil;input=nil;info=nil;result=nil;exports=[];sampleSelected=false;sampleAnalyzed=false;stage="Ready";progress=0;error=nil}
         catch{self.error=error.localizedDescription;stage="Cleanup required"}
     }
     func createClip(start:Double,end:Double){
@@ -113,7 +154,8 @@ extension Backend {
         busy=true;stage="Exporting local clip";progress=0;error=nil
         operation=Task{
             defer{busy=false;operation=nil}
-            do{let url=try await engine.exportClip(input,workspace:workspace,start:start,end:end,duration:info.duration);exports.append(url);stage="Clip ready";progress=1}
+            do{let url=try await engine.exportClip(input,workspace:workspace,start:start,end:end,duration:info.duration);exports.append(url);stage="Clip ready";progress=1
+                if sampleSelected { guide.record("short-exported", step: "analyst.shorts-scenes") }}
             catch{stage=Task.isCancelled ? "Cancelled":"Export failed";if !Task.isCancelled{self.error=error.localizedDescription}}
         }
     }
@@ -131,6 +173,7 @@ extension Backend {
                 }
             }
             stage="Exports ready for manual review"
+            if sampleSelected && !result.cues.isEmpty { guide.record("result-exported", step: "analyst.subtitles-export") }
         }catch{self.error=error.localizedDescription}
     }
     func signOut(account:AccountStore) async{

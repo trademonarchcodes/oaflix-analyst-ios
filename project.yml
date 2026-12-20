@@ -13,7 +13,11 @@ targets:
   OAFLIXAnalyst:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - path: App
+        excludes: [Resources]
+      - path: App/Resources
+        buildPhase: resources
     settings:
       base:
         PRODUCT_MODULE_NAME: OAFLIXAnalyst
